@@ -6,9 +6,6 @@ import requests
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from datetime import datetime, timezone, timedelta
 
-# ==========================================
-# 1. CONFIGURAZIONE COMPLETA
-# ==========================================
 TELEGRAM_TOKEN = "9151987544:AAELBtXt-TybnuUuNOpJ2Ntbd9wLovvZU1M"
 TELEGRAM_CHAT_ID = "508664279"
 ODDS_API_KEY = "b66e1ede172dbe46b422d5df5a1b565e"
@@ -25,13 +22,10 @@ MAX_ODDS = 2.60
 ALERT_WINDOW_MIN = 55
 ALERT_WINDOW_MAX = 15
 
-CHECK_INTERVAL_SECONDS = 2400  # 40 minuti
+CHECK_INTERVAL_SECONDS = 2400
 DATA_FILE = "odds_data.json"
 
 
-# ==========================================
-# MICRO-SERVER PER RENDER (MANTIENE ATTIVO IL SERVIZIO)
-# ==========================================
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -48,9 +42,6 @@ def run_web_server():
     server.serve_forever()
 
 
-# ==========================================
-# 2. GESTIONE MEMORIA SU FILE
-# ==========================================
 def load_data():
     if os.path.exists(DATA_FILE):
         try:
@@ -70,19 +61,16 @@ def save_data(data):
     data["event_times"] = valid_events
     data["opening_odds"] = {
         k: v for k, v in data["opening_odds"].items()
-        if k.split("_")[0] in valid_events
+        if k.split("_") in valid_events
     }
     data["alerted_matches"] = [
         k for k in data["alerted_matches"]
-        if k.split("_")[0] in valid_events
+        if k.split("_") in valid_events
     ]
     with open(DATA_FILE, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
 
 
-# ==========================================
-# 3. FUNZIONI TELEGRAM E CONTROLLO QUOTE
-# ==========================================
 def send_telegram(message):
     url = f"https://telegram.org{TELEGRAM_TOKEN}/sendMessage"
     payload = {
@@ -92,7 +80,8 @@ def send_telegram(message):
         "disable_web_page_preview": True
     }
     try:
-        requests.post(url, json=payload, timeout=10)
+        r = requests.post(url, json=payload, timeout=10)
+        print("Telegram status:", r.status_code)
     except Exception as e:
         print(f"Errore Telegram: {e}")
 
@@ -156,7 +145,7 @@ def check_odds():
 
             target_bm = next(
                 (b for b in bookmakers if b["key"] == "pinnacle"),
-                bookmakers[0]
+                bookmakers
             )
 
             for market in target_bm.get("markets", []):
