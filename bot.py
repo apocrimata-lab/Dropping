@@ -202,8 +202,6 @@ if __name__ == "__main__":
     print("Avvio bot Dropping Odds...", flush=True)
     send_telegram("✅ <b>Bot Dropping Odds avviato su Render!</b>\nMonitoraggio attivo su NHL, NBA ed Eurolega.")
 
-    while True:
-        try:
             check_odds()
         except Exception as e:
             print(f"Errore imprevisto: {e}", flush=True)
