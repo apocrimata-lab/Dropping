@@ -26,6 +26,10 @@ CHECK_INTERVAL_SECONDS = 2400
 DATA_FILE = "odds_data.json"
 
 
+def log(msg):
+    print(msg, flush=True)
+
+
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -39,6 +43,7 @@ class HealthHandler(BaseHTTPRequestHandler):
 def run_web_server():
     port = int(os.environ.get("PORT", 10000))
     server = HTTPServer(("0.0.0.0", port), HealthHandler)
+    log(f"Server web attivo sulla porta {port}")
     server.serve_forever()
 
 
@@ -61,11 +66,11 @@ def save_data(data):
     data["event_times"] = valid_events
     data["opening_odds"] = {
         k: v for k, v in data["opening_odds"].items()
-        if k.split("_") in valid_events
+        if k.split("_")[0] in valid_events
     }
     data["alerted_matches"] = [
         k for k in data["alerted_matches"]
-        if k.split("_") in valid_events
+        if k.split("_")[0] in valid_events
     ]
     with open(DATA_FILE, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2)
@@ -81,9 +86,9 @@ def send_telegram(message):
     }
     try:
         r = requests.post(url, json=payload, timeout=10)
-        print("Telegram status:", r.status_code)
+        log(f"Telegram status: {r.status_code} | {r.text}")
     except Exception as e:
-        print(f"Errore Telegram: {e}")
+        log(f"Errore Telegram: {e}")
 
 
 def format_rome_time(iso_str):
@@ -105,7 +110,7 @@ def check_odds():
         0 < (ts - now_ts) <= 36000 for ts in event_times.values()
     )
     if event_times and not has_upcoming_soon and now.hour % 6 != 0:
-        print(f"[{now.strftime('%H:%M')} UTC] Nessun match nelle prossime 10h.")
+        log(f"[{now.strftime('%H:%M')} UTC] Nessun match nelle prossime 10h.")
         return
 
     for sport in SPORTS:
@@ -120,15 +125,15 @@ def check_odds():
         try:
             res = requests.get(url, params=params, timeout=15)
         except Exception as e:
-            print(f"Errore connessione API per {sport}: {e}")
+            log(f"Errore connessione API per {sport}: {e}")
             continue
 
         if res.status_code != 200:
-            print(f"Errore API ({res.status_code}) per {sport}: {res.text}")
+            log(f"Errore API ({res.status_code}) per {sport}: {res.text}")
             continue
 
         remaining = res.headers.get("x-requests-remaining", "?")
-        print(f"[{now.strftime('%H:%M')} UTC] {sport} OK | Crediti rimasti: {remaining}")
+        log(f"[{now.strftime('%H:%M')} UTC] {sport} OK | Crediti rimasti: {remaining}")
 
         for event in res.json():
             match_id = event["id"]
@@ -145,7 +150,7 @@ def check_odds():
 
             target_bm = next(
                 (b for b in bookmakers if b["key"] == "pinnacle"),
-                bookmakers
+                bookmakers[0]
             )
 
             for market in target_bm.get("markets", []):
@@ -196,12 +201,12 @@ def check_odds():
 
 if __name__ == "__main__":
     threading.Thread(target=run_web_server, daemon=True).start()
-    print("Avvio bot Dropping Odds...")
+    log("Avvio bot Dropping Odds...")
     send_telegram("✅ <b>Bot Dropping Odds avviato su Render!</b>\nMonitoraggio attivo su NHL, NBA ed Eurolega.")
 
     while True:
         try:
             check_odds()
         except Exception as e:
-            print(f"Errore imprevisto: {e}")
+            log(f"Errore imprevisto: {e}")
         time.sleep(CHECK_INTERVAL_SECONDS)
