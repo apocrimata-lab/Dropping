@@ -1,5 +1,4 @@
 import os
-import json
 import time
 import threading
 import requests
@@ -23,7 +22,10 @@ ALERT_WINDOW_MIN = 55
 ALERT_WINDOW_MAX = 15
 
 CHECK_INTERVAL_SECONDS = 2400
-DATA_FILE = "odds_data.json"
+
+opening_odds = {}
+alerted_matches = set()
+event_times = {}
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -42,35 +44,6 @@ def run_web_server():
     server.serve_forever()
 
 
-def load_data():
-    if os.path.exists(DATA_FILE):
-        try:
-            with open(DATA_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            pass
-    return {"opening_odds": {}, "alerted_matches": [], "event_times": {}}
-
-
-def save_data(data):
-    now_ts = datetime.now(timezone.utc).timestamp()
-    valid_events = {
-        eid: ts for eid, ts in data.get("event_times", {}).items()
-        if ts > (now_ts - 10800)
-    }
-    data["event_times"] = valid_events
-    data["opening_odds"] = {
-        k: v for k, v in data["opening_odds"].items()
-        if k.split("_")[0] in valid_events
-    }
-    data["alerted_matches"] = [
-        k for k in data["alerted_matches"]
-        if k.split("_")[0] in valid_events
-    ]
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2)
-
-
 def send_telegram(message):
     url = "https://telegram.org" + TELEGRAM_TOKEN + "/sendMessage"
     payload = {
@@ -83,23 +56,17 @@ def send_telegram(message):
         r = requests.post(url, json=payload, timeout=10)
         print("Telegram status:", r.status_code, flush=True)
     except Exception as e:
-        print(f"Errore Telegram: {e}", flush=True)
-
-
-def format_rome_time(iso_str):
-    dt_utc = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
-    dt_rome = dt_utc + timedelta(hours=1)
-    return dt_rome.strftime("%H:%M")
+        print("Errore Telegram:", e, flush=True)
 
 
 def check_odds():
-    data = load_data()
-    opening_odds = data["opening_odds"]
-    alerted_matches = set(data["alerted_matches"])
-    event_times = data.get("event_times", {})
-
     now = datetime.now(timezone.utc)
     now_ts = now.timestamp()
+
+    # Pulizia eventi vecchi dalla memoria
+    old_ids = [eid for eid, ts in event_times.items() if ts < (now_ts - 10800)]
+    for eid in old_ids:
+        event_times.pop(eid, None)
 
     has_upcoming_soon = any(
         0 < (ts - now_ts) <= 36000 for ts in event_times.values()
@@ -108,11 +75,8 @@ def check_odds():
         print(f"[{now.strftime('%H:%M')} UTC] Nessun match nelle prossime 10h.", flush=True)
         return
 
-    base_host = "https://the-odds-api.com"
-    base_path = "/v4/sports/"
-
     for sport in SPORTS:
-        url = base_host + base_path + sport + "/odds/"
+        url = "https://the-odds-api.com" + sport + "/odds/"
         params = {
             "apiKey": ODDS_API_KEY,
             "regions": "eu",
@@ -123,17 +87,18 @@ def check_odds():
         try:
             res = requests.get(url, params=params, timeout=15)
         except Exception as e:
-            print(f"Errore connessione API per {sport}: {e}", flush=True)
+            print("Errore connessione:", sport, e, flush=True)
             continue
 
         if res.status_code != 200:
-            print(f"Errore API ({res.status_code}) per {sport}: {res.text}", flush=True)
+            print("Errore API:", sport, res.status_code, res.text, flush=True)
             continue
 
         remaining = res.headers.get("x-requests-remaining", "?")
         print(f"[{now.strftime('%H:%M')} UTC] {sport} OK | Crediti rimasti: {remaining}", flush=True)
 
-        for event in res.json():
+        events = res.json()
+        for event in events:
             match_id = event["id"]
             start_dt = datetime.fromisoformat(event["commence_time"].replace("Z", "+00:00"))
             event_times[match_id] = start_dt.timestamp()
@@ -146,10 +111,11 @@ def check_odds():
             if not bookmakers:
                 continue
 
-            target_bm = next(
-                (b for b in bookmakers if b["key"] == "pinnacle"),
-                bookmakers[0]
-            )
+            target_bm = bookmakers
+            for b in bookmakers:
+                if b.get("key") == "pinnacle":
+                    target_bm = b
+                    break
 
             for market in target_bm.get("markets", []):
                 m_key = market["key"]
@@ -177,7 +143,7 @@ def check_odds():
                             and key not in alerted_matches
                         ):
                             alerted_matches.add(key)
-                            ora_locale = format_rome_time(event["commence_time"])
+                            ora_locale = (start_dt + timedelta(hours=1)).strftime("%H:%M")
                             point_str = f" ({point})" if point != "" else ""
 
                             msg = (
@@ -191,11 +157,6 @@ def check_odds():
                             )
                             send_telegram(msg)
 
-    data["opening_odds"] = opening_odds
-    data["alerted_matches"] = list(alerted_matches)
-    data["event_times"] = event_times
-    save_data(data)
-
 
 if __name__ == "__main__":
     threading.Thread(target=run_web_server, daemon=True).start()
@@ -206,5 +167,5 @@ if __name__ == "__main__":
         try:
             check_odds()
         except Exception as e:
-            print(f"Errore imprevisto: {e}", flush=True)
+            print("Errore imprevisto:", e, flush=True)
         time.sleep(CHECK_INTERVAL_SECONDS)
