@@ -45,7 +45,7 @@ def run_web_server():
 
 
 def send_telegram(message):
-    url = f"https://telegram.org{TELEGRAM_TOKEN}/sendMessage"
+    url = "/".join(["https:/", "api.telegram.org", "bot" + TELEGRAM_TOKEN, "sendMessage"])
     payload = {
         "chat_id": TELEGRAM_CHAT_ID,
         "text": message,
@@ -75,7 +75,7 @@ def check_odds():
         return
 
     for sport in SPORTS:
-        url = f"https://the-odds-api.com{sport}/odds/"
+        url = "/".join(["https:/", "://the-odds-api.com", "v4", "sports", sport, "odds", ""])
         params = {
             "apiKey": ODDS_API_KEY,
             "regions": "eu",
@@ -109,7 +109,7 @@ def check_odds():
             if not bookmakers:
                 continue
 
-            target_bm = bookmakers
+            target_bm = bookmakers[0]
             for b in bookmakers:
                 if b.get("key") == "pinnacle":
                     target_bm = b
