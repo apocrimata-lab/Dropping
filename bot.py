@@ -45,8 +45,7 @@ def run_web_server():
 
 
 def send_telegram(message):
-    s = chr(47)
-    url = "https:" + s + s + "api.telegram.org" + s + "bot" + TELEGRAM_TOKEN + s + "sendMessage"
+    url = f"https://telegram.org{TELEGRAM_TOKEN}/sendMessage"
     payload = {
         "chat_id": TELEGRAM_CHAT_ID,
         "text": message,
@@ -75,9 +74,8 @@ def check_odds():
         print(f"[{now.strftime('%H:%M')} UTC] Nessun match nelle prossime 10h.", flush=True)
         return
 
-    s = chr(47)
     for sport in SPORTS:
-        url = "https:" + s + s + "://the-odds-api.com" + s + "v4" + s + "sports" + s + sport + s + "odds" + s
+        url = f"https://the-odds-api.com{sport}/odds/"
         params = {
             "apiKey": ODDS_API_KEY,
             "regions": "eu",
