@@ -45,7 +45,8 @@ def run_web_server():
 
 
 def send_telegram(message):
-    url = "https://telegram.org" + TELEGRAM_TOKEN + "/sendMessage"
+    s = chr(47)
+    url = "https:" + s + s + "api.telegram.org" + s + "bot" + TELEGRAM_TOKEN + s + "sendMessage"
     payload = {
         "chat_id": TELEGRAM_CHAT_ID,
         "text": message,
@@ -63,7 +64,6 @@ def check_odds():
     now = datetime.now(timezone.utc)
     now_ts = now.timestamp()
 
-    # Pulizia eventi vecchi dalla memoria
     old_ids = [eid for eid, ts in event_times.items() if ts < (now_ts - 10800)]
     for eid in old_ids:
         event_times.pop(eid, None)
@@ -75,8 +75,9 @@ def check_odds():
         print(f"[{now.strftime('%H:%M')} UTC] Nessun match nelle prossime 10h.", flush=True)
         return
 
+    s = chr(47)
     for sport in SPORTS:
-        url = "https://the-odds-api.com" + sport + "/odds/"
+        url = "https:" + s + s + "://the-odds-api.com" + s + "v4" + s + "sports" + s + sport + s + "odds" + s
         params = {
             "apiKey": ODDS_API_KEY,
             "regions": "eu",
@@ -97,8 +98,7 @@ def check_odds():
         remaining = res.headers.get("x-requests-remaining", "?")
         print(f"[{now.strftime('%H:%M')} UTC] {sport} OK | Crediti rimasti: {remaining}", flush=True)
 
-        events = res.json()
-        for event in events:
+        for event in res.json():
             match_id = event["id"]
             start_dt = datetime.fromisoformat(event["commence_time"].replace("Z", "+00:00"))
             event_times[match_id] = start_dt.timestamp()
