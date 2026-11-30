@@ -19,14 +19,17 @@ SPORTS = [
 MIN_DROP_PERCENT = 12.0
 MIN_ODDS = 1.50
 MAX_ODDS = 2.60
-ALERT_WINDOW_MIN = 55
+ALERT_WINDOW_MIN = 60
 ALERT_WINDOW_MAX = 15
 
-CHECK_INTERVAL_SECONDS = 2400
+# Controlla il ciclo ogni 25 minuti, ma chiama l'API SOLO se lo sport ha match imminenti
+CHECK_INTERVAL_SECONDS = 1500
 
 opening_odds = {}
 alerted_matches = set()
-event_times = {}
+# Salva gli orari divisi per sport: { "basketball_nba": { "match_id": timestamp } }
+sport_events = {s: {} for s in SPORTS}
+last_full_scan = {s: 0.0 for s in SPORTS}
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -58,8 +61,6 @@ def send_telegram(message):
     try:
         r = requests.post(url, json=payload, timeout=10)
         print("Telegram status:", r.status_code, flush=True)
-        if r.status_code != 200:
-            print("Risposta Telegram:", r.text, flush=True)
     except Exception as e:
         print("Errore Telegram:", e, flush=True)
 
@@ -68,27 +69,29 @@ def check_odds():
     now = datetime.now(timezone.utc)
     now_ts = now.timestamp()
 
-    old_ids = [eid for eid, ts in event_times.items() if ts < (now_ts - 10800)]
-    for eid in old_ids:
-        event_times.pop(eid, None)
-        for k in list(opening_odds.keys()):
-            if k.startswith(f"{eid}_"):
-                opening_odds.pop(k, None)
-        for k in list(alerted_matches):
-            if k.startswith(f"{eid}_"):
-                alerted_matches.discard(k)
-
-    has_upcoming_soon = any(
-        0 < (ts - now_ts) <= 36000 for ts in event_times.values()
-    )
-    if event_times and not has_upcoming_soon and now.hour % 6 != 0:
-        print(f"[{now.strftime('%H:%M')} UTC] Nessun match nelle prossime 10h.", flush=True)
-        return
-
     proto = "https" + "://"
     host = "api." + "the-odds-api.com"
 
     for sport in SPORTS:
+        # Pulisci i match vecchi di questo sport
+        old_ids = [eid for eid, ts in sport_events[sport].items() if ts < (now_ts - 7200)]
+        for eid in old_ids:
+            sport_events[sport].pop(eid, None)
+            for k in list(opening_odds.keys()):
+                if k.startswith(f"{eid}_"):
+                    opening_odds.pop(k, None)
+            for k in list(alerted_matches):
+                if k.startswith(f"{eid}_"):
+                    alerted_matches.discard(k)
+
+        # Controlla se QUESTO sport ha un match nelle prossime 2.5 ore (9000 sec)
+        has_soon = any(0 < (ts - now_ts) <= 9000 for ts in sport_events[sport].values())
+        # Oppure se sono passate piu' di 12 ore (43200 sec) dall'ultima scansione quote apertura
+        need_opening_scan = (now_ts - last_full_scan[sport]) >= 43200
+
+        if not has_soon and not need_opening_scan:
+            continue
+
         url = f"{proto}{host}/v4/sports/{sport}/odds/"
         params = {
             "apiKey": ODDS_API_KEY,
@@ -107,13 +110,14 @@ def check_odds():
             print("Errore API:", sport, res.status_code, res.text, flush=True)
             continue
 
+        last_full_scan[sport] = now_ts
         remaining = res.headers.get("x-requests-remaining", "?")
         print(f"[{now.strftime('%H:%M')} UTC] {sport} OK | Crediti rimasti: {remaining}", flush=True)
 
         for event in res.json():
             match_id = event["id"]
             start_dt = datetime.fromisoformat(event["commence_time"].replace("Z", "+00:00"))
-            event_times[match_id] = start_dt.timestamp()
+            sport_events[sport][match_id] = start_dt.timestamp()
             minutes_to_start = (start_dt - now).total_seconds() / 60.0
 
             if minutes_to_start < 0:
@@ -123,7 +127,7 @@ def check_odds():
             if not bookmakers:
                 continue
 
-            target_bm = bookmakers[0]
+            target_bm = bookmakers
             for b in bookmakers:
                 if b.get("key") == "pinnacle":
                     target_bm = b
@@ -172,8 +176,8 @@ def check_odds():
 
 if __name__ == "__main__":
     threading.Thread(target=run_web_server, daemon=True).start()
-    print("Avvio bot Dropping Odds...", flush=True)
-    send_telegram("✅ <b>Bot Dropping Odds avviato su Render!</b>\nMonitoraggio attivo su NHL, NBA ed Eurolega.")
+    print("Avvio bot Dropping Odds (Modalità Risparmio Crediti)...", flush=True)
+    send_telegram("✅ <b>Bot Dropping Odds avviato (Risparmio Crediti)!</b>")
 
     while True:
         try:
