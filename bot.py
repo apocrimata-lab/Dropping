@@ -3,7 +3,8 @@ import time
 import threading
 import requests
 from http.server import HTTPServer, BaseHTTPRequestHandler
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 TELEGRAM_TOKEN = "9151987544:AAELBtXt-TybnuUuNOpJ2Ntbd9wLovvZU1M"
 TELEGRAM_CHAT_ID = "508664279"
@@ -57,6 +58,8 @@ def send_telegram(message):
     try:
         r = requests.post(url, json=payload, timeout=10)
         print("Telegram status:", r.status_code, flush=True)
+        if r.status_code != 200:
+            print("Risposta Telegram:", r.text, flush=True)
     except Exception as e:
         print("Errore Telegram:", e, flush=True)
 
@@ -68,6 +71,12 @@ def check_odds():
     old_ids = [eid for eid, ts in event_times.items() if ts < (now_ts - 10800)]
     for eid in old_ids:
         event_times.pop(eid, None)
+        for k in list(opening_odds.keys()):
+            if k.startswith(f"{eid}_"):
+                opening_odds.pop(k, None)
+        for k in list(alerted_matches):
+            if k.startswith(f"{eid}_"):
+                alerted_matches.discard(k)
 
     has_upcoming_soon = any(
         0 < (ts - now_ts) <= 36000 for ts in event_times.values()
@@ -114,7 +123,7 @@ def check_odds():
             if not bookmakers:
                 continue
 
-            target_bm = bookmakers
+            target_bm = bookmakers[0]
             for b in bookmakers:
                 if b.get("key") == "pinnacle":
                     target_bm = b
@@ -146,7 +155,7 @@ def check_odds():
                             and key not in alerted_matches
                         ):
                             alerted_matches.add(key)
-                            ora_locale = (start_dt + timedelta(hours=1)).strftime("%H:%M")
+                            ora_locale = start_dt.astimezone(ZoneInfo("Europe/Rome")).strftime("%H:%M")
                             point_str = f" ({point})" if point != "" else ""
 
                             msg = (
