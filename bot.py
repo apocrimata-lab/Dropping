@@ -10,11 +10,11 @@ TELEGRAM_TOKEN = "9151987544:AAELBtXt-TybnuUuNOpJ2Ntbd9wLovvZU1M"
 TELEGRAM_CHAT_ID = "508664279"
 ODDS_API_KEY = "b66e1ede172dbe46b422d5df5a1b565e"
 
-SPORTS = [
+SPORTS = (
     "icehockey_nhl",
     "basketball_nba",
     "basketball_euroleague"
-]
+)
 
 MIN_DROP_PERCENT = 12.0
 MIN_ODDS = 1.50
@@ -22,12 +22,10 @@ MAX_ODDS = 2.60
 ALERT_WINDOW_MIN = 60
 ALERT_WINDOW_MAX = 15
 
-# Controlla il ciclo ogni 25 minuti, ma chiama l'API SOLO se lo sport ha match imminenti
 CHECK_INTERVAL_SECONDS = 1500
 
 opening_odds = {}
 alerted_matches = set()
-# Salva gli orari divisi per sport: { "basketball_nba": { "match_id": timestamp } }
 sport_events = {s: {} for s in SPORTS}
 last_full_scan = {s: 0.0 for s in SPORTS}
 
@@ -73,20 +71,17 @@ def check_odds():
     host = "api." + "the-odds-api.com"
 
     for sport in SPORTS:
-        # Pulisci i match vecchi di questo sport
-        old_ids = [eid for eid, ts in sport_events[sport].items() if ts < (now_ts - 7200)]
+        old_ids = tuple(eid for eid, ts in sport_events[sport].items() if ts < (now_ts - 7200))
         for eid in old_ids:
             sport_events[sport].pop(eid, None)
-            for k in list(opening_odds.keys()):
+            for k in tuple(opening_odds.keys()):
                 if k.startswith(f"{eid}_"):
                     opening_odds.pop(k, None)
-            for k in list(alerted_matches):
+            for k in tuple(alerted_matches):
                 if k.startswith(f"{eid}_"):
                     alerted_matches.discard(k)
 
-        # Controlla se QUESTO sport ha un match nelle prossime 2.5 ore (9000 sec)
         has_soon = any(0 < (ts - now_ts) <= 9000 for ts in sport_events[sport].values())
-        # Oppure se sono passate piu' di 12 ore (43200 sec) dall'ultima scansione quote apertura
         need_opening_scan = (now_ts - last_full_scan[sport]) >= 43200
 
         if not has_soon and not need_opening_scan:
@@ -115,32 +110,40 @@ def check_odds():
         print(f"[{now.strftime('%H:%M')} UTC] {sport} OK | Crediti rimasti: {remaining}", flush=True)
 
         for event in res.json():
-            match_id = event["id"]
-            start_dt = datetime.fromisoformat(event["commence_time"].replace("Z", "+00:00"))
+            match_id = event.get("id")
+            commence_str = event.get("commence_time", "").replace("Z", "+00:00")
+            if not match_id or not commence_str:
+                continue
+
+            start_dt = datetime.fromisoformat(commence_str)
             sport_events[sport][match_id] = start_dt.timestamp()
             minutes_to_start = (start_dt - now).total_seconds() / 60.0
 
             if minutes_to_start < 0:
                 continue
 
-            bookmakers = event.get("bookmakers", [])
-            if not bookmakers:
+            bookmakers = event.get("bookmakers")
+            if not bookmakers or not isinstance(bookmakers, list):
                 continue
 
-            target_bm = bookmakers
+            target_bm = next(iter(bookmakers))
             for b in bookmakers:
                 if b.get("key") == "pinnacle":
                     target_bm = b
                     break
 
-            for market in target_bm.get("markets", []):
-                m_key = market["key"]
+            for market in target_bm.get("markets", ()):
+                m_key = market.get("key", "")
                 m_label = "Asian Handicap / Spread" if m_key == "spreads" else "Over/Under"
 
-                for outcome in market.get("outcomes", []):
+                for outcome in market.get("outcomes", ()):
                     point = outcome.get("point", "")
-                    key = f"{match_id}_{m_key}_{outcome['name']}_{point}"
-                    current_price = float(outcome["price"])
+                    outcome_name = outcome.get("name", "")
+                    key = f"{match_id}_{m_key}_{outcome_name}_{point}"
+                    current_price = float(outcome.get("price", 0))
+
+                    if current_price <= 0:
+                        continue
 
                     if key not in opening_odds:
                         opening_odds[key] = current_price
@@ -164,11 +167,11 @@ def check_odds():
 
                             msg = (
                                 f"🚨 <b>DROPPING ODDS (-{drop_pct:.1f}%)</b>\n\n"
-                                f"🏆 <b>{event['sport_title']}</b>\n"
-                                f"⚔️ {event['home_team']} vs {event['away_team']}\n"
+                                f"🏆 <b>{event.get('sport_title', '')}</b>\n"
+                                f"⚔️ {event.get('home_team', '')} vs {event.get('away_team', '')}\n"
                                 f"📊 Mercato: <b>{m_label}</b>\n"
-                                f"🎯 Esito: <b>{outcome['name']}{point_str}</b>\n"
-                                f"📉 Quota ({target_bm['title']}): <b>{open_price:.2f} ➔ {current_price:.2f}</b>\n"
+                                f"🎯 Esito: <b>{outcome_name}{point_str}</b>\n"
+                                f"📉 Quota ({target_bm.get('title', '')}): <b>{open_price:.2f} ➔ {current_price:.2f}</b>\n"
                                 f"⏱ Inizio tra <b>{int(minutes_to_start)} min</b> (ore {ora_locale})"
                             )
                             send_telegram(msg)
