@@ -28,6 +28,7 @@ opening_odds = {}
 alerted_matches = set()
 sport_events = {s: {} for s in SPORTS}
 last_full_scan = {s: 0.0 for s in SPORTS}
+pending_bets = {}
 
 
 def build_url(codes, path):
@@ -70,9 +71,111 @@ def send_telegram(message):
         print("Errore Telegram:", e, flush=True)
 
 
+def evaluate_bet(bet, home_score, away_score):
+    m_key = bet["market"]
+    outcome = bet["outcome"]
+    point = float(bet["point"]) if bet["point"] != "" else 0.0
+
+    if m_key == "totals":
+        total = home_score + away_score
+        if outcome == "Over":
+            if total > point:
+                return "VINTO", "✅"
+            elif total < point:
+                return "PERSO", "❌"
+            return "RIMBORSATO (PUSH)", "➖"
+        elif outcome == "Under":
+            if total < point:
+                return "VINTO", "✅"
+            elif total > point:
+                return "PERSO", "❌"
+            return "RIMBORSATO (PUSH)", "➖"
+
+    elif m_key == "spreads":
+        if outcome == bet["home_team"]:
+            diff = (home_score + point) - away_score
+        else:
+            diff = (away_score + point) - home_score
+
+        if diff > 0:
+            return "VINTO", "✅"
+        elif diff < 0:
+            return "PERSO", "❌"
+        return "RIMBORSATO (PUSH)", "➖"
+
+    return None, None
+def check_results(now_ts):
+    sports_to_check = set()
+    for bet in pending_bets.values():
+        if now_ts >= (bet["start_ts"] + 12600):
+            sports_to_check.add(bet["sport"])
+
+    for sport in sports_to_check:
+        url = build_url(ODDS_BASE, f"/v4/sports/{sport}/scores/")
+        params = {
+            "apiKey": ODDS_API_KEY,
+            "daysFrom": 1
+        }
+        try:
+            res = requests.get(url, params=params, timeout=15)
+        except Exception as e:
+            print("Errore connessione scores:", sport, e, flush=True)
+            continue
+
+        if res.status_code != 200:
+            print("Errore API scores:", sport, res.status_code, flush=True)
+            continue
+
+        scores_by_id = {}
+        for ev in res.json():
+            if ev.get("completed") and ev.get("scores"):
+                scores_by_id[ev["id"]] = ev["scores"]
+
+        for bet_key in tuple(pending_bets.keys()):
+            bet = pending_bets[bet_key]
+            if bet["sport"] != sport:
+                continue
+
+            if now_ts > (bet["start_ts"] + 86400):
+                pending_bets.pop(bet_key, None)
+                continue
+
+            ev_scores = scores_by_id.get(bet["match_id"])
+            if not ev_scores:
+                continue
+
+            home_score = None
+            away_score = None
+            for s in ev_scores:
+                if s.get("name") == bet["home_team"]:
+                    home_score = float(s.get("score", 0))
+                elif s.get("name") == bet["away_team"]:
+                    away_score = float(s.get("score", 0))
+
+            if home_score is None or away_score is None:
+                continue
+
+            status_txt, icon = evaluate_bet(bet, home_score, away_score)
+            if status_txt:
+                point_str = f" ({bet['point']})" if bet["point"] != "" else ""
+                msg = (
+                    f"{icon} <b>ESITO PRONOSTICO: {status_txt}</b>\n\n"
+                    f"🏆 <b>{bet['sport_title']}</b>\n"
+                    f"⚔️ {bet['home_team']} vs {bet['away_team']}\n"
+                    f"🔢 Risultato finale: <b>{int(home_score)} - {int(away_score)}</b>\n"
+                    f"📊 Mercato: <b>{bet['m_label']}</b>\n"
+                    f"🎯 Giocata: <b>{bet['outcome']}{point_str}</b> @ <b>{bet['price']:.2f}</b>"
+                )
+                send_telegram(msg)
+                pending_bets.pop(bet_key, None)
+
+
 def check_odds():
     now = datetime.now(timezone.utc)
     now_ts = now.timestamp()
+
+    if pending_bets:
+        check_results(now_ts)
 
     for sport in SPORTS:
         old_ids = tuple(eid for eid, ts in sport_events[sport].items() if ts < (now_ts - 7200))
@@ -120,7 +223,8 @@ def check_odds():
                 continue
 
             start_dt = datetime.fromisoformat(commence_str)
-            sport_events[sport][match_id] = start_dt.timestamp()
+            start_ts = start_dt.timestamp()
+            sport_events[sport][match_id] = start_ts
             minutes_to_start = (start_dt - now).total_seconds() / 60.0
 
             if minutes_to_start < 0:
@@ -169,6 +273,20 @@ def check_odds():
                             ora_locale = start_dt.astimezone(ZoneInfo("Europe/Rome")).strftime("%H:%M")
                             point_str = f" ({point})" if point != "" else ""
 
+                            pending_bets[key] = {
+                                "sport": sport,
+                                "sport_title": event.get("sport_title", ""),
+                                "match_id": match_id,
+                                "home_team": event.get("home_team", ""),
+                                "away_team": event.get("away_team", ""),
+                                "market": m_key,
+                                "m_label": m_label,
+                                "outcome": outcome_name,
+                                "point": point,
+                                "price": current_price,
+                                "start_ts": start_ts
+                            }
+
                             msg = (
                                 f"🚨 <b>DROPPING ODDS (-{drop_pct:.1f}%)</b>\n\n"
                                 f"🏆 <b>{event.get('sport_title', '')}</b>\n"
@@ -183,8 +301,8 @@ def check_odds():
 
 if __name__ == "__main__":
     threading.Thread(target=run_web_server, daemon=True).start()
-    print("Avvio bot Dropping Odds (Modalità Risparmio Crediti)...", flush=True)
-    send_telegram("✅ <b>Bot Dropping Odds avviato (Risparmio Crediti)!</b>")
+    print("Avvio bot Dropping Odds + Verifica Esiti...", flush=True)
+    send_telegram("✅ <b>Bot Dropping Odds avviato (con verifica esiti automatica)!</b>")
 
     while True:
         try:
