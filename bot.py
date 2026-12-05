@@ -6,56 +6,42 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-# --- CONFIGURAZIONE ---
-TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "INSERISCI_QUI_IL_NUOVO_TOKEN")
-TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "INSERISCI_QUI_CHAT_ID")
-ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "INSERISCI_QUI_LA_NUOVA_API_KEY")
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "9151987544:AAELBtXt-TybnuUuNOpJ2Ntbd9wLovvZU1M")
+TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "508664279")
+ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "b66e1ede172dbe46b422d5df5a1b565e")
 
 SPORTS = (
-    # --- BASKET E HOCKEY (SOLO MASCHILE) ---
     "icehockey_nhl",
     "basketball_nba",
     "basketball_euroleague",
-
-    # --- CALCIO: TOP 5 CAMPIONATI EUROPEI ---
     "soccer_italy_serie_a",
     "soccer_epl",
     "soccer_spain_la_liga",
     "soccer_germany_bundesliga",
     "soccer_france_ligue_one",
-
-    # --- CALCIO: SECONDE DIVISIONI EUROPEE ---
     "soccer_italy_serie_b",
     "soccer_efl_champ",
     "soccer_spain_segunda_division",
     "soccer_germany_bundesliga2",
     "soccer_france_ligue_two",
-
-    # --- CALCIO: ALTRI CAMPIONATI EUROPEI ---
     "soccer_netherlands_eredivisie",
     "soccer_portugal_primeira_liga",
     "soccer_belgium_first_div",
     "soccer_turkey_super_league",
-    "soccer_spl",  # Premiership Scozzese
+    "soccer_spl",
     "soccer_greece_super_league",
     "soccer_austria_bundesliga",
     "soccer_switzerland_superleague",
     "soccer_denmark_superliga",
     "soccer_poland_ekstraklasa",
-
-    # --- CALCIO: SUD AMERICA (SOLO CAMPIONATI) ---
     "soccer_brazil_campeonato",
     "soccer_brazil_serie_b",
     "soccer_argentina_primera_division",
     "soccer_chile_campeonato",
     "soccer_colombia_primera_a",
     "soccer_peru_primera_division",
-
-    # --- CALCIO: NORD E CENTRO AMERICA (SOLO CAMPIONATI) ---
     "soccer_usa_mls",
     "soccer_mexico_ligamx",
-
-    # --- CALCIO: ASIA E OCEANIA (SOLO CAMPIONATI) ---
     "soccer_saudi_arabia_pro_league",
     "soccer_japan_j_league",
     "soccer_korea_kleague1",
@@ -63,17 +49,14 @@ SPORTS = (
     "soccer_china_superleague",
 )
 
-# Mercati: h2h (1X2), spreads (Asian Handicap), totals (Over/Under)
 MARKETS = "h2h,spreads,totals"
-
 MIN_DROP_PERCENT = 10.0
 MIN_ODDS = 1.50
 MAX_ODDS = 2.60
-ALERT_WINDOW_MIN = 120         # Minuti massimi prima dell'inizio (2 ore)
-ALERT_WINDOW_MAX = 15          # Minuti minimi prima dell'inizio
-CHECK_INTERVAL_SECONDS = 1500  # Controllo ogni 25 minuti
+ALERT_WINDOW_MIN = 120
+ALERT_WINDOW_MAX = 15
+CHECK_INTERVAL_SECONDS = 1500
 
-# --- STATO IN MEMORIA ---
 opening_odds = {}
 alerted_matches = set()
 sport_events = {s: {} for s in SPORTS}
@@ -98,6 +81,9 @@ def run_web_server():
 
 
 def send_telegram(message):
+    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
+        print("ERRORE: TELEGRAM_TOKEN o TELEGRAM_CHAT_ID mancanti!", flush=True)
+        return
     url = f"https://telegram.org{TELEGRAM_TOKEN}/sendMessage"
     payload = {
         "chat_id": TELEGRAM_CHAT_ID,
@@ -107,7 +93,7 @@ def send_telegram(message):
     }
     try:
         r = requests.post(url, json=payload, timeout=10)
-        print("Telegram status:", r.status_code, flush=True)
+        print("Telegram status:", r.status_code, r.text if r.status_code != 200 else "OK", flush=True)
     except Exception as e:
         print("Errore Telegram:", e, flush=True)
 
@@ -122,7 +108,6 @@ def format_market_label(m_key):
 
 
 def refresh_active_sports(now_ts):
-    # L'endpoint /v4/sports non consuma crediti API e indica quali leghe sono attive
     if (now_ts - active_sports_cache["last_check"]) < 21600:
         return active_sports_cache["keys"]
 
@@ -141,16 +126,18 @@ def refresh_active_sports(now_ts):
 
 
 def check_odds():
+    if not ODDS_API_KEY:
+        print("ERRORE: ODDS_API_KEY mancante!", flush=True)
+        return
+
     now = datetime.now(timezone.utc)
     now_ts = now.timestamp()
     active_keys = refresh_active_sports(now_ts)
 
     for sport in SPORTS:
-        # Salta subito i campionati attualmente non attivi senza consumare crediti
         if sport not in active_keys:
             continue
 
-        # Pulizia eventi passati (iniziati da più di 2 ore)
         old_ids = tuple(eid for eid, ts in sport_events[sport].items() if ts < (now_ts - 7200))
         for eid in old_ids:
             sport_events[sport].pop(eid, None)
@@ -161,8 +148,6 @@ def check_odds():
                 if k.startswith(f"{eid}_"):
                     alerted_matches.discard(k)
 
-        # Risparmio crediti: interroga l'API solo se c'è una partita entro 2.5 ore (9000s)
-        # oppure se sono passate almeno 12 ore (43200s) dall'ultima scansione completa
         has_soon = any(0 < (ts - now_ts) <= 9000 for ts in sport_events[sport].values())
         need_opening_scan = (now_ts - last_full_scan[sport]) >= 43200
 
@@ -209,7 +194,6 @@ def check_odds():
             if not bookmakers or not isinstance(bookmakers, list):
                 continue
 
-            # Cerca Pinnacle come riferimento principale, altrimenti prende il primo disponibile
             target_bm = next((b for b in bookmakers if b.get("key") == "pinnacle"), bookmakers[0])
 
             for market in target_bm.get("markets", ()):
@@ -259,7 +243,7 @@ def check_odds():
 
 if __name__ == "__main__":
     threading.Thread(target=run_web_server, daemon=True).start()
-    print("Avvio bot Dropping Odds (Solo Campionati Maschili)...", flush=True)
+    print("Avvio bot Dropping Odds...", flush=True)
     send_telegram(f"✅ <b>Bot Dropping Odds avviato ({len(SPORTS)} campionati monitorati)!</b>")
 
     while True:
