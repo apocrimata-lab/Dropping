@@ -2,7 +2,7 @@ import os
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "9151987544:AAELBtXt-TybnuUuNOpJ2Ntbd9wLovvZU1M")
 TELEGRAM_CHAT_ID = str(os.environ.get("TELEGRAM_CHAT_ID", "508664279"))
-ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "b66e1ede172dbe46b422d5df5a1b565e")
+ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "INSERISCI_QUI_NUOVA_API_KEY")
 
 SPORT_GROUPS = {
     "hockey": {
@@ -16,54 +16,33 @@ SPORT_GROUPS = {
     "calcio": {
         "label": "⚽ Calcio (33 Campionati)",
         "sports": (
-            "soccer_italy_serie_a",
-            "soccer_epl",
-            "soccer_spain_la_liga",
-            "soccer_germany_bundesliga",
-            "soccer_france_ligue_one",
-            "soccer_italy_serie_b",
-            "soccer_efl_champ",
-            "soccer_spain_segunda_division",
-            "soccer_germany_bundesliga2",
-            "soccer_france_ligue_two",
-            "soccer_netherlands_eredivisie",
-            "soccer_portugal_primeira_liga",
-            "soccer_belgium_first_div",
-            "soccer_turkey_super_league",
-            "soccer_spl",
-            "soccer_greece_super_league",
-            "soccer_austria_bundesliga",
-            "soccer_switzerland_superleague",
-            "soccer_denmark_superliga",
-            "soccer_poland_ekstraklasa",
-            "soccer_brazil_campeonato",
-            "soccer_brazil_serie_b",
-            "soccer_argentina_primera_division",
-            "soccer_chile_campeonato",
-            "soccer_colombia_primera_a",
-            "soccer_peru_primera_division",
-            "soccer_usa_mls",
-            "soccer_mexico_ligamx",
-            "soccer_saudi_arabia_pro_league",
-            "soccer_japan_j_league",
-            "soccer_korea_kleague1",
-            "soccer_australia_aleague",
+            "soccer_italy_serie_a", "soccer_epl", "soccer_spain_la_liga",
+            "soccer_germany_bundesliga", "soccer_france_ligue_one",
+            "soccer_italy_serie_b", "soccer_efl_champ", "soccer_spain_segunda_division",
+            "soccer_germany_bundesliga2", "soccer_france_ligue_two",
+            "soccer_netherlands_eredivisie", "soccer_portugal_primeira_liga",
+            "soccer_belgium_first_div", "soccer_turkey_super_league", "soccer_spl",
+            "soccer_greece_super_league", "soccer_austria_bundesliga",
+            "soccer_switzerland_superleague", "soccer_denmark_superliga",
+            "soccer_poland_ekstraklasa", "soccer_brazil_campeonato",
+            "soccer_brazil_serie_b", "soccer_argentina_primera_division",
+            "soccer_chile_campeonato", "soccer_colombia_primera_a",
+            "soccer_peru_primera_division", "soccer_usa_mls", "soccer_mexico_ligamx",
+            "soccer_saudi_arabia_pro_league", "soccer_japan_j_league",
+            "soccer_korea_kleague1", "soccer_australia_aleague",
             "soccer_china_superleague",
         ),
     },
 }
 
 ALL_SPORTS = tuple(s for grp in SPORT_GROUPS.values() for s in grp["sports"])
-
-# Categorie attive all'avvio
 enabled_groups = {"hockey": True, "basket": True, "calcio": True}
 
-# Parametri quote e tempi
 MARKETS = "h2h,spreads,totals"
-MIN_DROP_PERCENT = 10.0
+MIN_DROP_PERCENT = 12.0
 MIN_ODDS = 1.50
 MAX_ODDS = 2.60
-ALERT_WINDOW_MIN = 120
+ALERT_WINDOW_MIN = 60
 ALERT_WINDOW_MAX = 15
 CHECK_INTERVAL_SECONDS = 1500
 import time
@@ -84,9 +63,6 @@ def build_sport_keyboard():
 
 
 def send_telegram(message, reply_markup=None):
-    if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID:
-        print("ERRORE: TELEGRAM_TOKEN o TELEGRAM_CHAT_ID mancanti!", flush=True)
-        return
     url = f"https://telegram.org{TELEGRAM_TOKEN}/sendMessage"
     payload = {
         "chat_id": TELEGRAM_CHAT_ID,
@@ -98,35 +74,27 @@ def send_telegram(message, reply_markup=None):
         payload["reply_markup"] = reply_markup
     try:
         r = requests.post(url, json=payload, timeout=10)
-        print("Telegram status:", r.status_code, r.text if r.status_code != 200 else "OK", flush=True)
+        print("Telegram status:", r.status_code, flush=True)
     except Exception as e:
         print("Errore Telegram:", e, flush=True)
 
 
 def edit_telegram_keyboard(chat_id, message_id):
     url = f"https://telegram.org{TELEGRAM_TOKEN}/editMessageReplyMarkup"
-    payload = {
-        "chat_id": chat_id,
-        "message_id": message_id,
-        "reply_markup": build_sport_keyboard(),
-    }
+    payload = {"chat_id": chat_id, "message_id": message_id, "reply_markup": build_sport_keyboard()}
     try:
         requests.post(url, json=payload, timeout=10)
     except Exception as e:
-        print("Errore aggiornamento tastiera:", e, flush=True)
+        print("Errore tastiera:", e, flush=True)
 
 
-def telegram_listener():
+def telegram_listener(pending_bets_ref):
     offset = 0
     base_url = f"https://telegram.org{TELEGRAM_TOKEN}"
 
     while True:
         try:
-            res = requests.get(
-                f"{base_url}/getUpdates",
-                params={"offset": offset, "timeout": 30},
-                timeout=35,
-            )
+            res = requests.get(f"{base_url}/getUpdates", params={"offset": offset, "timeout": 25}, timeout=30)
             if res.status_code != 200:
                 time.sleep(5)
                 continue
@@ -136,15 +104,11 @@ def telegram_listener():
 
                 if "message" in update:
                     msg = update["message"]
-                    chat_id = str(msg.get("chat", {}).get("id", ""))
-                    if chat_id != TELEGRAM_CHAT_ID:
+                    if str(msg.get("chat", {}).get("id", "")) != TELEGRAM_CHAT_ID:
                         continue
-
-                    text = msg.get("text", "").strip().lower()
-                    if text in ("/start", "/sport", "/menu", "/stato"):
+                    if msg.get("text", "").strip().lower() in ("/start", "/sport", "/menu", "/stato"):
                         send_telegram(
-                            "⚙️ <b>Seleziona gli sport da monitorare:</b>\n"
-                            "<i>Gli sport su OFF non consumano crediti API.</i>",
+                            f"⚙️ <b>Menu Sport e Stato</b>\nPronostici in attesa: <b>{len(pending_bets_ref)}</b>",
                             reply_markup=build_sport_keyboard(),
                         )
 
@@ -155,12 +119,10 @@ def telegram_listener():
                         continue
 
                     data = cb.get("data", "")
-                    msg_id = cb["message"]["message_id"]
-
                     if data.startswith("toggle_"):
-                        grp_key = data.replace("toggle_", "")
-                        if grp_key in enabled_groups:
-                            enabled_groups[grp_key] = not enabled_groups[grp_key]
+                        k = data.replace("toggle_", "")
+                        if k in enabled_groups:
+                            enabled_groups[k] = not enabled_groups[k]
                     elif data == "all_on":
                         for k in enabled_groups:
                             enabled_groups[k] = True
@@ -168,12 +130,95 @@ def telegram_listener():
                         for k in enabled_groups:
                             enabled_groups[k] = False
 
-                    requests.post(
-                        f"{base_url}/answerCallbackQuery",
-                        json={"callback_query_id": cb["id"], "text": "Impostazioni aggiornate!"},
-                        timeout=5,
-                    )
-                    edit_telegram_keyboard(chat_id, msg_id)
+                    requests.post(f"{base_url}/answerCallbackQuery", json={"callback_query_id": cb["id"]}, timeout=5)
+                    edit_telegram_keyboard(chat_id, cb["message"]["message_id"])
+        except Exception as e:
+            print("Errore listener:", e, flush=True)
+            time.sleep(5)
+import requests
+from datetime import datetime, timezone
+from config import ODDS_API_KEY
+from telegram_bot import send_telegram
+
+
+def evaluate_bet(bet, home_score, away_score):
+    m_key = bet["m_key"]
+    outcome = bet["outcome"]
+    point = float(bet["point"]) if bet["point"] != "" else 0.0
+
+    if m_key == "totals":
+        total = home_score + away_score
+        if total == point:
+            return "RIMBORSO (PUSH)"
+        return "VINTO" if (total > point if outcome == "Over" else total < point) else "PERSO"
+
+    if m_key == "spreads":
+        diff = (home_score + point - away_score) if outcome == bet["home_team"] else (away_score + point - home_score)
+        if diff == 0:
+            return "RIMBORSO (PUSH)"
+        return "VINTO" if diff > 0 else "PERSO"
+
+    if m_key == "h2h":
+        if outcome == bet["home_team"]:
+            return "VINTO" if home_score > away_score else "PERSO"
+        if outcome == bet["away_team"]:
+            return "VINTO" if away_score > home_score else "PERSO"
+        return "VINTO" if home_score == away_score else "PERSO"
+
+    return "NON DETERMINATO"
+
+
+def check_results(pending_bets):
+    if not pending_bets:
+        return
+
+    now_ts = datetime.now(timezone.utc).timestamp()
+    sports_to_check = {b["sport"] for b in pending_bets if (now_ts - b["start_ts"]) >= 7200}
+
+    for sport in sports_to_check:
+        try:
+            res = requests.get(
+                f"https://the-odds-api.com{sport}/scores/",
+                params={"apiKey": ODDS_API_KEY, "daysFrom": 2},
+                timeout=15,
+            )
+            if res.status_code != 200:
+                continue
+        except Exception:
+            continue
+
+        scores_map = {ev["id"]: ev for ev in res.json() if ev.get("completed")}
+
+        for bet in list(pending_bets):
+            if bet["sport"] != sport:
+                continue
+            if (now_ts - bet["start_ts"]) > 172800:
+                pending_bets.remove(bet)
+                continue
+
+            ev = scores_map.get(bet["match_id"])
+            if not ev or not ev.get("scores"):
+                continue
+
+            h_sc = next((int(float(s["score"])) for s in ev["scores"] if s.get("name") == bet["home_team"]), None)
+            a_sc = next((int(float(s["score"])) for s in ev["scores"] if s.get("name") == bet["away_team"]), None)
+            if h_sc is None or a_sc is None:
+                continue
+
+            esito = evaluate_bet(bet, h_sc, a_sc)
+            pending_bets.remove(bet)
+
+            icona = "✅" if esito == "VINTO" else ("🔄" if "RIMBORSO" in esito else "❌")
+            pt = f" ({bet['point']})" if bet["point"] != "" else ""
+
+            send_telegram(
+                f"{icona} <b>ESITO PRONOSTICO: {esito}</b>\n\n"
+                f"🏆 <b>{bet['sport_title']}</b>\n"
+                f"⚔️ {bet['home_team']} vs {bet['away_team']}\n"
+                f"🔢 Risultato finale: <b>{h_sc} - {a_sc}</b>\n"
+                f"📊 Mercato: <b>{bet['m_label']}</b>\n"
+                f"🎯 Giocata: <b>{bet['outcome']}{pt} @ {bet['price']:.2f}</b>"
+            )
 import os
 import time
 import threading
@@ -183,22 +228,16 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from config import (
-    ODDS_API_KEY,
-    SPORT_GROUPS,
-    ALL_SPORTS,
-    enabled_groups,
-    MARKETS,
-    MIN_DROP_PERCENT,
-    MIN_ODDS,
-    MAX_ODDS,
-    ALERT_WINDOW_MIN,
-    ALERT_WINDOW_MAX,
-    CHECK_INTERVAL_SECONDS,
+    ODDS_API_KEY, SPORT_GROUPS, ALL_SPORTS, enabled_groups,
+    MARKETS, MIN_DROP_PERCENT, MIN_ODDS, MAX_ODDS,
+    ALERT_WINDOW_MIN, ALERT_WINDOW_MAX, CHECK_INTERVAL_SECONDS,
 )
 from telegram_bot import send_telegram, build_sport_keyboard, telegram_listener
+from results_checker import check_results
 
 opening_odds = {}
 alerted_matches = set()
+pending_bets = []
 sport_events = {s: {} for s in ALL_SPORTS}
 last_full_scan = {s: 0.0 for s in ALL_SPORTS}
 active_sports_cache = {"keys": set(ALL_SPORTS), "last_check": 0.0}
@@ -216,57 +255,35 @@ class HealthHandler(BaseHTTPRequestHandler):
 
 def run_web_server():
     port = int(os.environ.get("PORT", 10000))
-    server = HTTPServer(("0.0.0.0", port), HealthHandler)
-    server.serve_forever()
-
-
-def format_market_label(m_key):
-    labels = {
-        "h2h": "1X2 / Esito Finale",
-        "spreads": "Asian Handicap / Spread",
-        "totals": "Over/Under",
-    }
-    return labels.get(m_key, m_key)
+    HTTPServer(("0.0.0.0", port), HealthHandler).serve_forever()
 
 
 def refresh_active_sports(now_ts):
     if (now_ts - active_sports_cache["last_check"]) < 21600:
         return active_sports_cache["keys"]
-
-    url = "https://the-odds-api.com"
     try:
-        res = requests.get(url, params={"apiKey": ODDS_API_KEY}, timeout=15)
+        res = requests.get("https://the-odds-api.com", params={"apiKey": ODDS_API_KEY}, timeout=15)
         if res.status_code == 200:
-            active_keys = {item["key"] for item in res.json() if item.get("active")}
-            active_sports_cache["keys"] = active_keys
+            active_sports_cache["keys"] = {item["key"] for item in res.json() if item.get("active")}
             active_sports_cache["last_check"] = now_ts
-            print(f"Aggiornati sport attivi: {len(active_keys)} totali", flush=True)
-    except Exception as e:
-        print("Errore recupero lista sport attivi:", e, flush=True)
-
+    except Exception:
+        pass
     return active_sports_cache["keys"]
 
 
-def get_selected_sports():
-    selected = []
-    for grp_key, is_on in enabled_groups.items():
-        if is_on:
-            selected.extend(SPORT_GROUPS[grp_key]["sports"])
-    return selected
-
-
 def check_odds():
-    if not ODDS_API_KEY:
+    if not ODDS_API_KEY or "INSERISCI_QUI" in ODDS_API_KEY:
+        print("ERRORE: Inserisci una ODDS_API_KEY valida!", flush=True)
         return
 
-    selected_sports = get_selected_sports()
+    selected_sports = [s for k, on in enabled_groups.items() if on for s in SPORT_GROUPS[k]["sports"]]
     if not selected_sports:
-        print("Nessuno sport selezionato, salto controllo.", flush=True)
         return
 
     now = datetime.now(timezone.utc)
     now_ts = now.timestamp()
     active_keys = refresh_active_sports(now_ts)
+    labels = {"h2h": "1X2 / Esito Finale", "spreads": "Asian Handicap / Spread", "totals": "Over/Under"}
 
     for sport in selected_sports:
         if sport not in active_keys:
@@ -275,7 +292,7 @@ def check_odds():
         old_ids = tuple(eid for eid, ts in sport_events[sport].items() if ts < (now_ts - 7200))
         for eid in old_ids:
             sport_events[sport].pop(eid, None)
-            for k in tuple(opening_odds.keys()):
+            for k in tuple(opening_odds):
                 if k.startswith(f"{eid}_"):
                     opening_odds.pop(k, None)
             for k in tuple(alerted_matches):
@@ -283,33 +300,25 @@ def check_odds():
                     alerted_matches.discard(k)
 
         has_soon = any(0 < (ts - now_ts) <= 9000 for ts in sport_events[sport].values())
-        need_opening_scan = (now_ts - last_full_scan[sport]) >= 43200
-
-        if not has_soon and not need_opening_scan:
+        if not has_soon and (now_ts - last_full_scan[sport]) < 43200:
             continue
 
-        url = f"https://the-odds-api.com{sport}/odds/"
-        params = {
-            "apiKey": ODDS_API_KEY,
-            "regions": "eu",
-            "markets": MARKETS,
-            "oddsFormat": "decimal",
-        }
-
         try:
-            res = requests.get(url, params=params, timeout=15)
+            res = requests.get(
+                f"https://the-odds-api.com{sport}/odds/",
+                params={"apiKey": ODDS_API_KEY, "regions": "eu", "markets": MARKETS, "oddsFormat": "decimal"},
+                timeout=15,
+            )
         except Exception as e:
             print("Errore connessione:", sport, e, flush=True)
             continue
 
+        last_full_scan[sport] = now_ts
         if res.status_code != 200:
-            last_full_scan[sport] = now_ts
-            print("Info/Errore API:", sport, res.status_code, res.text, flush=True)
+            print("Errore API:", sport, res.status_code, res.text, flush=True)
             continue
 
-        last_full_scan[sport] = now_ts
-        remaining = res.headers.get("x-requests-remaining", "?")
-        print(f"[{now.strftime('%H:%M')} UTC] {sport} OK | Crediti rimasti: {remaining}", flush=True)
+        print(f"[{now.strftime('%H:%M')} UTC] {sport} OK | Crediti: {res.headers.get('x-requests-remaining', '?')}", flush=True)
 
         for event in res.json():
             match_id = event.get("id")
@@ -318,81 +327,78 @@ def check_odds():
                 continue
 
             start_dt = datetime.fromisoformat(commence_str)
-            sport_events[sport][match_id] = start_dt.timestamp()
-            minutes_to_start = (start_dt - now).total_seconds() / 60.0
-
-            if minutes_to_start < 0:
+            start_ts = start_dt.timestamp()
+            sport_events[sport][match_id] = start_ts
+            mins = (start_dt - now).total_seconds() / 60.0
+            if mins < 0:
                 continue
 
-            bookmakers = event.get("bookmakers")
-            if not bookmakers or not isinstance(bookmakers, list):
+            bms = event.get("bookmakers")
+            if not bms or not isinstance(bms, list):
                 continue
 
-            target_bm = next((b for b in bookmakers if b.get("key") == "pinnacle"), bookmakers[0])
+            bm = next((b for b in bms if b.get("key") == "pinnacle"), bms[0])
 
-            for market in target_bm.get("markets", ()):
-                m_key = market.get("key", "")
-                m_label = format_market_label(m_key)
+            for m in bm.get("markets", ()):
+                m_key = m.get("key", "")
+                m_label = labels.get(m_key, m_key)
 
-                for outcome in market.get("outcomes", ()):
-                    point = outcome.get("point", "")
-                    outcome_name = outcome.get("name", "")
-                    key = f"{match_id}_{m_key}_{outcome_name}_{point}"
-
-                    current_price = float(outcome.get("price", 0))
-                    if current_price <= 0:
+                for out in m.get("outcomes", ()):
+                    pt = out.get("point", "")
+                    name = out.get("name", "")
+                    key = f"{match_id}_{m_key}_{name}_{pt}"
+                    curr = float(out.get("price", 0))
+                    if curr <= 0:
                         continue
 
                     if key not in opening_odds:
-                        opening_odds[key] = current_price
+                        opening_odds[key] = curr
                         continue
 
-                    open_price = float(opening_odds[key])
-                    if open_price <= 0:
+                    op = float(opening_odds[key])
+                    if op <= 0:
                         continue
 
-                    drop_pct = ((open_price - current_price) / open_price) * 100.0
-
-                    if ALERT_WINDOW_MAX <= minutes_to_start <= ALERT_WINDOW_MIN:
-                        if (
-                            drop_pct >= MIN_DROP_PERCENT
-                            and MIN_ODDS <= current_price <= MAX_ODDS
-                            and key not in alerted_matches
-                        ):
+                    drop = ((op - curr) / op) * 100.0
+                    if ALERT_WINDOW_MAX <= mins <= ALERT_WINDOW_MIN and drop >= MIN_DROP_PERCENT:
+                        if MIN_ODDS <= curr <= MAX_ODDS and key not in alerted_matches:
                             alerted_matches.add(key)
-                            ora_locale = start_dt.astimezone(ZoneInfo("Europe/Rome")).strftime("%H:%M")
-                            point_str = f" ({point})" if point != "" else ""
+                            ora = start_dt.astimezone(ZoneInfo("Europe/Rome")).strftime("%H:%M")
+                            pt_str = f" ({pt})" if pt != "" else ""
 
-                            msg = (
-                                f"🚨 <b>DROPPING ODDS (-{drop_pct:.1f}%)</b>\n\n"
+                            pending_bets.append({
+                                "sport": sport, "sport_title": event.get("sport_title", ""),
+                                "match_id": match_id, "home_team": event.get("home_team", ""),
+                                "away_team": event.get("away_team", ""), "m_key": m_key,
+                                "m_label": m_label, "outcome": name, "point": pt,
+                                "price": curr, "start_ts": start_ts,
+                            })
+
+                            send_telegram(
+                                f"🚨 <b>DROPPING ODDS (-{drop:.1f}%)</b>\n\n"
                                 f"🏆 <b>{event.get('sport_title', '')}</b>\n"
                                 f"⚔️ {event.get('home_team', '')} vs {event.get('away_team', '')}\n"
                                 f"📊 Mercato: <b>{m_label}</b>\n"
-                                f"🎯 Esito: <b>{outcome_name}{point_str}</b>\n"
-                                f"📉 Quota ({target_bm.get('title', '')}): <b>{open_price:.2f} ➔ {current_price:.2f}</b>\n"
-                                f"⏱ Inizio tra <b>{int(minutes_to_start)} min</b> (ore {ora_locale})"
+                                f"🎯 Esito: <b>{name}{pt_str}</b>\n"
+                                f"📉 Quota ({bm.get('title', '')}): <b>{op:.2f} ➔ {curr:.2f}</b>\n"
+                                f"⏱ Inizio tra <b>{int(mins)} min</b> (ore {ora})"
                             )
-                            send_telegram(msg)
 
 
 if __name__ == "__main__":
     threading.Thread(target=run_web_server, daemon=True).start()
-    threading.Thread(target=telegram_listener, daemon=True).start()
+    threading.Thread(target=telegram_listener, args=(pending_bets,), daemon=True).start()
 
-    print("Avvio bot Dropping Odds con menu interattivo...", flush=True)
     send_telegram(
-        "✅ <b>Bot Dropping Odds avviato!</b>\n\n"
-        "Usa i pulsanti qui sotto (o scrivi <code>/sport</code>) per attivare o disattivare gli sport:",
+        "✅ <b>Bot Dropping Odds avviato (con verifica esiti automatica)!</b>\n\n"
+        "Usa i pulsanti qui sotto (o invia <code>/sport</code>) per attivare o disattivare gli sport:",
         reply_markup=build_sport_keyboard(),
     )
 
     while True:
         try:
             check_odds()
+            check_results(pending_bets)
         except Exception as e:
             print("Errore imprevisto:", e, flush=True)
         time.sleep(CHECK_INTERVAL_SECONDS)
-
-        except Exception as e:
-            print("Errore listener Telegram:", e, flush=True)
-            time.sleep(5)
