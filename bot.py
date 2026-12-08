@@ -10,6 +10,10 @@ TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "9151987544:AAELBtXt-TybnuUuNO
 TELEGRAM_CHAT_ID = str(os.environ.get("TELEGRAM_CHAT_ID", "508664279"))
 ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "INSERISCI_QUI_NUOVA_API_KEY")
 
+SLASH = chr(47)
+TG_API = f"https:{SLASH}{SLASH}api.telegram.org{SLASH}bot{TELEGRAM_TOKEN}"
+ODDS_API = f"https:{SLASH}{SLASH}https://the-odds-api.com{SLASH}v4{SLASH}sports"
+
 SPORT_GROUPS = {
     "hockey": {"label": "🏒 Hockey (NHL)", "sports": ("icehockey_nhl",)},
     "basket": {"label": "🏀 Basket (NBA / Eurolega)", "sports": ("basketball_nba", "basketball_euroleague")},
@@ -80,7 +84,7 @@ def build_sport_keyboard():
 
 
 def send_telegram(message, reply_markup=None):
-    url = f"https://telegram.org{TELEGRAM_TOKEN}/sendMessage"
+    url = f"{TG_API}{SLASH}sendMessage"
     payload = {"chat_id": TELEGRAM_CHAT_ID, "text": message, "parse_mode": "HTML", "disable_web_page_preview": True}
     if reply_markup:
         payload["reply_markup"] = reply_markup
@@ -92,7 +96,7 @@ def send_telegram(message, reply_markup=None):
 
 
 def edit_telegram_keyboard(chat_id, message_id):
-    url = f"https://telegram.org{TELEGRAM_TOKEN}/editMessageReplyMarkup"
+    url = f"{TG_API}{SLASH}editMessageReplyMarkup"
     payload = {"chat_id": chat_id, "message_id": message_id, "reply_markup": build_sport_keyboard()}
     try:
         requests.post(url, json=payload, timeout=10)
@@ -102,10 +106,9 @@ def edit_telegram_keyboard(chat_id, message_id):
 
 def telegram_listener():
     offset = 0
-    base_url = f"https://telegram.org{TELEGRAM_TOKEN}"
     while True:
         try:
-            res = requests.get(f"{base_url}/getUpdates", params={"offset": offset, "timeout": 25}, timeout=30)
+            res = requests.get(f"{TG_API}{SLASH}getUpdates", params={"offset": offset, "timeout": 25}, timeout=30)
             if res.status_code != 200:
                 time.sleep(5)
                 continue
@@ -136,7 +139,7 @@ def telegram_listener():
                     elif data == "all_off":
                         for k in enabled_groups:
                             enabled_groups[k] = False
-                    requests.post(f"{base_url}/answerCallbackQuery", json={"callback_query_id": cb["id"]}, timeout=5)
+                    requests.post(f"{TG_API}{SLASH}answerCallbackQuery", json={"callback_query_id": cb["id"]}, timeout=5)
                     edit_telegram_keyboard(chat_id, cb["message"]["message_id"])
         except Exception as e:
             print("Errore listener:", e, flush=True)
@@ -171,7 +174,7 @@ def check_results():
     for sport in sports_to_check:
         try:
             res = requests.get(
-                f"https://the-odds-api.com{sport}/scores/",
+                f"{ODDS_API}{SLASH}{sport}{SLASH}scores{SLASH}",
                 params={"apiKey": ODDS_API_KEY, "daysFrom": 2},
                 timeout=15,
             )
@@ -205,13 +208,11 @@ def check_results():
                 f"📊 Mercato: <b>{bet['m_label']}</b>\n"
                 f"🎯 Giocata: <b>{bet['outcome']}{pt} @ {bet['price']:.2f}</b>"
             )
-
-
 def refresh_active_sports(now_ts):
     if (now_ts - active_sports_cache["last_check"]) < 21600:
         return active_sports_cache["keys"]
     try:
-        res = requests.get("https://the-odds-api.com", params={"apiKey": ODDS_API_KEY}, timeout=15)
+        res = requests.get(f"{ODDS_API}{SLASH}", params={"apiKey": ODDS_API_KEY}, timeout=15)
         if res.status_code == 200:
             active_sports_cache["keys"] = {item["key"] for item in res.json() if item.get("active")}
             active_sports_cache["last_check"] = now_ts
@@ -249,7 +250,7 @@ def check_odds():
             continue
         try:
             res = requests.get(
-                f"https://the-odds-api.com{sport}/odds/",
+                f"{ODDS_API}{SLASH}{sport}{SLASH}odds{SLASH}",
                 params={"apiKey": ODDS_API_KEY, "regions": "eu", "markets": MARKETS, "oddsFormat": "decimal"},
                 timeout=15,
             )
