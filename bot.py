@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "9151987544:AAELBtXt-TybnuUuNOpJ2Ntbd9wLovvZU1M")
 TELEGRAM_CHAT_ID = str(os.environ.get("TELEGRAM_CHAT_ID", "508664279"))
-ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "INSERISCI_QUI_NUOVA_API_KEY")
+ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "cdb7d33efbbf37a63c2898de24b16e18")
 
 SLASH = chr(47)
 TG_API = f"https:{SLASH}{SLASH}api.telegram.org{SLASH}bot{TELEGRAM_TOKEN}"
