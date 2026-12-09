@@ -6,9 +6,9 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "9151987544:AAELBtXt-TybnuUuNOpJ2Ntbd9wLovvZU1M")
-TELEGRAM_CHAT_ID = str(os.environ.get("TELEGRAM_CHAT_ID", "508664279"))
-ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "cdb7d33efbbf37a63c2898de24b16e18")
+TELEGRAM_TOKEN = "9151987544:AAELBtXt-TybnuUuNOpJ2Ntbd9wLovvZU1M"
+TELEGRAM_CHAT_ID = "508664279"
+ODDS_API_KEY = "cdb7d33efbbf37a63c2898de24b16e18"
 
 SLASH = chr(47)
 TG_API = f"https:{SLASH}{SLASH}api.telegram.org{SLASH}bot{TELEGRAM_TOKEN}"
@@ -56,6 +56,8 @@ pending_bets = []
 sport_events = {s: {} for s in ALL_SPORTS}
 last_full_scan = {s: 0.0 for s in ALL_SPORTS}
 active_sports_cache = {"keys": set(ALL_SPORTS), "last_check": 0.0}
+
+
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -69,8 +71,6 @@ class HealthHandler(BaseHTTPRequestHandler):
 def run_web_server():
     port = int(os.environ.get("PORT", 10000))
     HTTPServer(("0.0.0.0", port), HealthHandler).serve_forever()
-
-
 def build_sport_keyboard():
     buttons = []
     for key, info in SPORT_GROUPS.items():
@@ -144,6 +144,8 @@ def telegram_listener():
         except Exception as e:
             print("Errore listener:", e, flush=True)
             time.sleep(5)
+
+
 def evaluate_bet(bet, home_score, away_score):
     m_key, outcome = bet["m_key"], bet["outcome"]
     point = float(bet["point"]) if bet["point"] != "" else 0.0
