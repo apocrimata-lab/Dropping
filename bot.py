@@ -48,7 +48,7 @@ MIN_ODDS = 1.50
 MAX_ODDS = 2.60
 ALERT_WINDOW_MIN = 60
 ALERT_WINDOW_MAX = 15
-CHECK_INTERVAL_SECONDS = 1500
+CHECK_INTERVAL_SECONDS = 2700
 
 opening_odds = {}
 alerted_matches = set()
@@ -250,7 +250,7 @@ def check_odds():
             for k in tuple(alerted_matches):
                 if k.startswith(f"{eid}_"):
                     alerted_matches.discard(k)
-        has_soon = any(0 < (ts - now_ts) <= 9000 for ts in sport_events[sport].values())
+        has_soon = any(0 < (ts - now_ts) <= 5400 for ts in sport_events[sport].values())
         if not has_soon and (now_ts - last_full_scan[sport]) < 43200:
             continue
         try:
