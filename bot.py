@@ -12,7 +12,7 @@ ODDS_API_KEY = "cdb7d33efbbf37a63c2898de24b16e18"
 
 SLASH = chr(47)
 TG_API = f"https:{SLASH}{SLASH}api.telegram.org{SLASH}bot{TELEGRAM_TOKEN}"
-ODDS_API = f"https:{SLASH}{SLASH}https://the-odds-api.com{SLASH}v4{SLASH}sports"
+ODDS_API = chr(47).join(["https:", "", "https://the-odds-api.com", "v4", "sports"])
 
 SPORT_GROUPS = {
     "hockey": {"label": "🏒 Hockey (NHL)", "sports": ("icehockey_nhl",)},
