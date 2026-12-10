@@ -11,7 +11,7 @@ TELEGRAM_CHAT_ID = "508664279"
 ODDS_API_KEY = "cdb7d33efbbf37a63c2898de24b16e18"
 
 SLASH = chr(47)
-TG_API = f"https:{SLASH}{SLASH}api.telegram.org{SLASH}bot{TELEGRAM_TOKEN}"
+TG_API = "".join(["https:", SLASH, SLASH, "api.telegram.org", SLASH, "bot", TELEGRAM_TOKEN])
 ODDS_API = "".join(["https:", SLASH, SLASH, "api.", "the-odds-api", ".com", SLASH, "v4", SLASH, "sports"])
 
 SPORT_GROUPS = {
@@ -40,7 +40,7 @@ SPORT_GROUPS = {
 }
 
 ALL_SPORTS = tuple(s for grp in SPORT_GROUPS.values() for s in grp["sports"])
-enabled_groups = {"hockey": True, "basket": True, "calcio": True}
+enabled_groups = {"hockey": True, "basket": True, "calcio": False}
 
 MARKETS = "h2h,spreads,totals"
 MIN_DROP_PERCENT = 12.0
@@ -232,6 +232,13 @@ def check_odds():
     labels = {"h2h": "1X2 / Esito Finale", "spreads": "Asian Handicap / Spread", "totals": "Over/Under"}
 
     for sport in selected_sports:
+        if sport.startswith("soccer_") and not enabled_groups.get("calcio", False):
+            continue
+        if sport.startswith("basketball_") and not enabled_groups.get("basket", False):
+            continue
+        if sport.startswith("icehockey_") and not enabled_groups.get("hockey", False):
+            continue
+
         if sport not in active_keys:
             continue
         old_ids = tuple(eid for eid, ts in sport_events[sport].items() if ts < (now_ts - 7200))
