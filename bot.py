@@ -6,13 +6,13 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "9151987544:AAELBtXt-TybnuUuNOpJ2Ntbd9wLovvZU1M")
-TELEGRAM_CHAT_ID = str(os.environ.get("TELEGRAM_CHAT_ID", "508664279"))
-ODDS_API_KEY = os.environ.get("ODDS_API_KEY", "cdb7d33efbbf37a63c2898de24b16e18")
+TELEGRAM_TOKEN = "9151987544:AAELBtXt-TybnuUuNOpJ2Ntbd9wLovvZU1M"
+TELEGRAM_CHAT_ID = "508664279"
+ODDS_API_KEY = "cdb7d33efbbf37a63c2898de24b16e18"
 
 SLASH = chr(47)
-TG_API = "https:" + SLASH + SLASH + "api." + "telegram.org" + SLASH + "bot" + TELEGRAM_TOKEN
-ODDS_API = "https:" + SLASH + SLASH + "api." + "the-odds-api.com" + SLASH + "v4" + SLASH + "sports"
+TG_API = f"https:{SLASH}{SLASH}api.telegram.org{SLASH}bot{TELEGRAM_TOKEN}"
+ODDS_API = f"https:{SLASH}{SLASH}https://the-odds-api.com{SLASH}v4{SLASH}sports"
 
 SPORT_GROUPS = {
     "hockey": {"label": "🏒 Hockey (NHL)", "sports": ("icehockey_nhl",)},
@@ -63,13 +63,16 @@ class HealthHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b"Bot attivo")
 
+    def do_HEAD(self):
+        self.send_response(200)
+        self.end_headers()
+
     def log_message(self, format, *args):
         pass
 
 def run_web_server():
     port = int(os.environ.get("PORT", 10000))
     HTTPServer(("0.0.0.0", port), HealthHandler).serve_forever()
-
 def build_sport_keyboard():
     buttons = []
     for key, info in SPORT_GROUPS.items():
@@ -82,13 +85,8 @@ def build_sport_keyboard():
     return {"inline_keyboard": buttons}
 
 def send_telegram(message, reply_markup=None):
-    url = TG_API + SLASH + "sendMessage"
-    payload = {
-        "chat_id": TELEGRAM_CHAT_ID,
-        "text": message,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": True,
-    }
+    url = f"{TG_API}{SLASH}sendMessage"
+    payload = {"chat_id": TELEGRAM_CHAT_ID, "text": message, "parse_mode": "HTML", "disable_web_page_preview": True}
     if reply_markup:
         payload["reply_markup"] = reply_markup
     try:
@@ -98,12 +96,8 @@ def send_telegram(message, reply_markup=None):
         print("Errore Telegram:", e, flush=True)
 
 def edit_telegram_keyboard(chat_id, message_id):
-    url = TG_API + SLASH + "editMessageReplyMarkup"
-    payload = {
-        "chat_id": chat_id,
-        "message_id": message_id,
-        "reply_markup": build_sport_keyboard(),
-    }
+    url = f"{TG_API}{SLASH}editMessageReplyMarkup"
+    payload = {"chat_id": chat_id, "message_id": message_id, "reply_markup": build_sport_keyboard()}
     try:
         requests.post(url, json=payload, timeout=10)
     except Exception as e:
@@ -113,11 +107,7 @@ def telegram_listener():
     offset = 0
     while True:
         try:
-            res = requests.get(
-                TG_API + SLASH + "getUpdates",
-                params={"offset": offset, "timeout": 25},
-                timeout=30,
-            )
+            res = requests.get(f"{TG_API}{SLASH}getUpdates", params={"offset": offset, "timeout": 25}, timeout=30)
             if res.status_code != 200:
                 time.sleep(5)
                 continue
@@ -148,18 +138,14 @@ def telegram_listener():
                     elif data == "all_off":
                         for k in enabled_groups:
                             enabled_groups[k] = False
-                    requests.post(
-                        TG_API + SLASH + "answerCallbackQuery",
-                        json={"callback_query_id": cb["id"]},
-                        timeout=5,
-                    )
+                    requests.post(f"{TG_API}{SLASH}answerCallbackQuery", json={"callback_query_id": cb["id"]}, timeout=5)
                     edit_telegram_keyboard(chat_id, cb["message"]["message_id"])
         except Exception as e:
             print("Errore listener:", e, flush=True)
             time.sleep(5)
+
 def evaluate_bet(bet, home_score, away_score):
-    m_key = bet["m_key"]
-    outcome = bet["outcome"]
+    m_key, outcome = bet["m_key"], bet["outcome"]
     point = float(bet["point"]) if bet["point"] != "" else 0.0
     if m_key == "totals":
         total = home_score + away_score
@@ -187,7 +173,7 @@ def check_results():
     for sport in sports_to_check:
         try:
             res = requests.get(
-                ODDS_API + SLASH + sport + SLASH + "scores" + SLASH,
+                f"{ODDS_API}{SLASH}{sport}{SLASH}scores{SLASH}",
                 params={"apiKey": ODDS_API_KEY, "daysFrom": 2},
                 timeout=15,
             )
@@ -221,12 +207,11 @@ def check_results():
                 f"📊 Mercato: <b>{bet['m_label']}</b>\n"
                 f"🎯 Giocata: <b>{bet['outcome']}{pt} @ {bet['price']:.2f}</b>"
             )
-
 def refresh_active_sports(now_ts):
     if (now_ts - active_sports_cache["last_check"]) < 21600:
         return active_sports_cache["keys"]
     try:
-        res = requests.get(ODDS_API + SLASH, params={"apiKey": ODDS_API_KEY}, timeout=15)
+        res = requests.get(f"{ODDS_API}{SLASH}", params={"apiKey": ODDS_API_KEY}, timeout=15)
         if res.status_code == 200:
             active_sports_cache["keys"] = {item["key"] for item in res.json() if item.get("active")}
             active_sports_cache["last_check"] = now_ts
@@ -263,7 +248,7 @@ def check_odds():
             continue
         try:
             res = requests.get(
-                ODDS_API + SLASH + sport + SLASH + "odds" + SLASH,
+                f"{ODDS_API}{SLASH}{sport}{SLASH}odds{SLASH}",
                 params={"apiKey": ODDS_API_KEY, "regions": "eu", "markets": MARKETS, "oddsFormat": "decimal"},
                 timeout=15,
             )
@@ -346,5 +331,3 @@ if __name__ == "__main__":
         except Exception as e:
             print("Errore imprevisto:", e, flush=True)
         time.sleep(CHECK_INTERVAL_SECONDS)
-
-
