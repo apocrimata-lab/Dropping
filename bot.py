@@ -73,76 +73,140 @@ class HealthHandler(BaseHTTPRequestHandler):
 def run_web_server():
     port = int(os.environ.get("PORT", 10000))
     HTTPServer(("0.0.0.0", port), HealthHandler).serve_forever()
-import os
-import time
-import threading
-import requests
-from http.server import HTTPServer, BaseHTTPRequestHandler
-from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
+def build_sport_keyboard():
+    buttons = []
+    for key, info in SPORT_GROUPS.items():
+        status = "✅ ON" if enabled_groups.get(key, False) else "❌ OFF"
+        buttons.append([{"text": f"{info['label']} — {status}", "callback_data": f"toggle_{key}"}])
+    buttons.append([
+        {"text": "🟢 Attiva Tutti", "callback_data": "all_on"},
+        {"text": "🔴 Spegni Tutti", "callback_data": "all_off"},
+    ])
+    return {"inline_keyboard": buttons}
 
-TELEGRAM_TOKEN = "9151987544:AAELBtXt-TybnuUuNOpJ2Ntbd9wLovvZU1M"
-TELEGRAM_CHAT_ID = "508664279"
-ODDS_API_KEY = "cdb7d33efbbf37a63c2898de24b16e18"
+def send_telegram(message, reply_markup=None):
+    url = f"{TG_API}{SLASH}sendMessage"
+    payload = {"chat_id": TELEGRAM_CHAT_ID, "text": message, "parse_mode": "HTML", "disable_web_page_preview": True}
+    if reply_markup:
+        payload["reply_markup"] = reply_markup
+    try:
+        r = requests.post(url, json=payload, timeout=10)
+        print("Telegram status:", r.status_code, flush=True)
+    except Exception as e:
+        print("Errore Telegram:", e, flush=True)
 
-SLASH = chr(47)
-TG_API = f"https:{SLASH}{SLASH}api.telegram.org{SLASH}bot{TELEGRAM_TOKEN}"
-ODDS_API = "".join(["https:", SLASH, SLASH, "api.", "the-odds-api", ".com", SLASH, "v4", SLASH, "sports"])
+def edit_telegram_keyboard(chat_id, message_id):
+    url = f"{TG_API}{SLASH}editMessageReplyMarkup"
+    payload = {"chat_id": chat_id, "message_id": message_id, "reply_markup": build_sport_keyboard()}
+    try:
+        requests.post(url, json=payload, timeout=10)
+    except Exception as e:
+        print("Errore tastiera:", e, flush=True)
 
-SPORT_GROUPS = {
-    "hockey": {"label": "🏒 Hockey (NHL)", "sports": ("icehockey_nhl",)},
-    "basket": {"label": "🏀 Basket (NBA / Eurolega)", "sports": ("basketball_nba", "basketball_euroleague")},
-    "calcio": {
-        "label": "⚽ Calcio (33 Campionati)",
-        "sports": (
-            "soccer_italy_serie_a", "soccer_epl", "soccer_spain_la_liga",
-            "soccer_germany_bundesliga", "soccer_france_ligue_one",
-            "soccer_italy_serie_b", "soccer_efl_champ", "soccer_spain_segunda_division",
-            "soccer_germany_bundesliga2", "soccer_france_ligue_two",
-            "soccer_netherlands_eredivisie", "soccer_portugal_primeira_liga",
-            "soccer_belgium_first_div", "soccer_turkey_super_league", "soccer_spl",
-            "soccer_greece_super_league", "soccer_austria_bundesliga",
-            "soccer_switzerland_superleague", "soccer_denmark_superliga",
-            "soccer_poland_ekstraklasa", "soccer_brazil_campeonato",
-            "soccer_brazil_serie_b", "soccer_argentina_primera_division",
-            "soccer_chile_campeonato", "soccer_colombia_primera_a",
-            "soccer_peru_primera_division", "soccer_usa_mls", "soccer_mexico_ligamx",
-            "soccer_saudi_arabia_pro_league", "soccer_japan_j_league",
-            "soccer_korea_kleague1", "soccer_australia_aleague",
-            "soccer_china_superleague",
-        ),
-    },
-}
+def telegram_listener():
+    offset = 0
+    while True:
+        try:
+            res = requests.get(f"{TG_API}{SLASH}getUpdates", params={"offset": offset, "timeout": 25}, timeout=30)
+            if res.status_code != 200:
+                time.sleep(5)
+                continue
+            for update in res.json().get("result", []):
+                offset = update["update_id"] + 1
+                if "message" in update:
+                    msg = update["message"]
+                    if str(msg.get("chat", {}).get("id", "")) != TELEGRAM_CHAT_ID:
+                        continue
+                    if msg.get("text", "").strip().lower() in ("/start", "/sport", "/menu", "/stato"):
+                        send_telegram(
+                            f"⚙️ <b>Menu Sport e Stato</b>\nPronostici in attesa: <b>{len(pending_bets)}</b>",
+                            reply_markup=build_sport_keyboard(),
+                        )
+                elif "callback_query" in update:
+                    cb = update["callback_query"]
+                    chat_id = str(cb.get("message", {}).get("chat", {}).get("id", ""))
+                    if chat_id != TELEGRAM_CHAT_ID:
+                        continue
+                    data = cb.get("data", "")
+                    if data.startswith("toggle_"):
+                        k = data.replace("toggle_", "")
+                        if k in enabled_groups:
+                            enabled_groups[k] = not enabled_groups[k]
+                    elif data == "all_on":
+                        for k in enabled_groups:
+                            enabled_groups[k] = True
+                    elif data == "all_off":
+                        for k in enabled_groups:
+                            enabled_groups[k] = False
+                    requests.post(f"{TG_API}{SLASH}answerCallbackQuery", json={"callback_query_id": cb["id"]}, timeout=5)
+                    edit_telegram_keyboard(chat_id, cb["message"]["message_id"])
+        except Exception as e:
+            print("Errore listener:", e, flush=True)
+            time.sleep(5)
 
-ALL_SPORTS = tuple(s for grp in SPORT_GROUPS.values() for s in grp["sports"])
-enabled_groups = {"hockey": True, "basket": True, "calcio": True}
+def evaluate_bet(bet, home_score, away_score):
+    m_key, outcome = bet["m_key"], bet["outcome"]
+    point = float(bet["point"]) if bet["point"] != "" else 0.0
+    if m_key == "totals":
+        total = home_score + away_score
+        if total == point:
+            return "RIMBORSO (PUSH)"
+        return "VINTO" if (total > point if outcome == "Over" else total < point) else "PERSO"
+    if m_key == "spreads":
+        diff = (home_score + point - away_score) if outcome == bet["home_team"] else (away_score + point - home_score)
+        if diff == 0:
+            return "RIMBORSO (PUSH)"
+        return "VINTO" if diff > 0 else "PERSO"
+    if m_key == "h2h":
+        if outcome == bet["home_team"]:
+            return "VINTO" if home_score > away_score else "PERSO"
+        if outcome == bet["away_team"]:
+            return "VINTO" if away_score > home_score else "PERSO"
+        return "VINTO" if home_score == away_score else "PERSO"
+    return "NON DETERMINATO"
 
-MARKETS = "h2h,spreads,totals"
-MIN_DROP_PERCENT = 12.0
-MIN_ODDS = 1.50
-MAX_ODDS = 2.60
-ALERT_WINDOW_MIN = 60
-ALERT_WINDOW_MAX = 15
-CHECK_INTERVAL_SECONDS = 1500
-
-opening_odds = {}
-alerted_matches = set()
-pending_bets = []
-sport_events = {s: {} for s in ALL_SPORTS}
-last_full_scan = {s: 0.0 for s in ALL_SPORTS}
-active_sports_cache = {"keys": set(ALL_SPORTS), "last_check": 0.0}
-
-class HealthHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"Bot attivo")
-
-    def do_HEAD(self):
-        self.send_response(200)
-        self.end_headers()
-
-    def log_message(self, format, *args):
+def check_results():
+    if not pending_bets:
+        return
+    now_ts = datetime.now(timezone.utc).timestamp()
+    sports_to_check = {b["sport"] for b in pending_bets if (now_ts - b["start_ts"]) >= 7200}
+    for sport in sports_to_check:
+        try:
+            res = requests.get(
+                f"{ODDS_API}{SLASH}{sport}{SLASH}scores{SLASH}",
+                params={"apiKey": ODDS_API_KEY, "daysFrom": 2},
+                timeout=15,
+            )
+            if res.status_code != 200:
+                continue
+        except Exception:
+            continue
+        scores_map = {ev["id"]: ev for ev in res.json() if ev.get("completed")}
+        for bet in list(pending_bets):
+            if bet["sport"] != sport:
+                continue
+            if (now_ts - bet["start_ts"]) > 172800:
+                pending_bets.remove(bet)
+                continue
+            ev = scores_map.get(bet["match_id"])
+            if not ev or not ev.get("scores"):
+                continue
+            h_sc = next((int(float(s["score"])) for s in ev["scores"] if s.get("name") == bet["home_team"]), None)
+            a_sc = next((int(float(s["score"])) for s in ev["scores"] if s.get("name") == bet["away_team"]), None)
+            if h_sc is None or a_sc is None:
+                continue
+            esito = evaluate_bet(bet, h_sc, a_sc)
+            pending_bets.remove(bet)
+            icona = "✅" if esito == "VINTO" else ("🔄" if "RIMBORSO" in esito else "❌")
+            pt = f" ({bet['point']})" if bet["point"] != "" else ""
+            send_telegram(
+                f"{icona} <b>ESITO PRONOSTICO: {esito}</b>\n\n"
+                f"🏆 <b>{bet['sport_title']}</b>\n"
+                f"⚔️ {bet['home_team']} vs {bet['away_team']}\n"
+                f"🔢 Risultato finale: <b>{h_sc} - {a_sc}</b>\n"
+                f"📊 Mercato: <b>{bet['m_label']}</b>\n"
+                f"🎯 Giocata: <b>{bet['outcome']}{pt} @ {bet['price']:.2f}</b>"
+            )
 def refresh_active_sports(now_ts):
     if (now_ts - active_sports_cache["last_check"]) < 21600:
         return active_sports_cache["keys"]
@@ -267,9 +331,3 @@ if __name__ == "__main__":
         except Exception as e:
             print("Errore imprevisto:", e, flush=True)
         time.sleep(CHECK_INTERVAL_SECONDS)
-        pass
-
-def run_web_server():
-    port = int(os.environ.get("PORT", 10000))
-    HTTPServer(("0.0.0.0", port), HealthHandler).serve_forever()
- 
